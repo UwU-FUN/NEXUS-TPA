@@ -1,0 +1,21 @@
+
+{
+  "schemaVersion": 1,
+  "id": "nexus_tpa",
+  "version": "${version}",
+  "name": "NEXUS TPA",
+  "description": "Professional TPA and Personal/Public Waypoint System.",
+  "authors": ["NEXUS"],
+  "environment": "server",
+  "entrypoints": {
+    "main": [
+      "com.nexus.tpa.NexusTPA"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.16.10",
+    "minecraft": "1.21.1",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}
