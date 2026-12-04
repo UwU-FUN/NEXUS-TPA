@@ -4,6 +4,7 @@ package com.nexus.tpa;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.minecraft.server.command.CommandManager;
+import net.minecraft.command.argument.EntityArgumentType;
 import net.minecraft.text.Text;
 
 public class NexusTPA implements ModInitializer {
@@ -12,6 +13,8 @@ public class NexusTPA implements ModInitializer {
 
     @Override
     public void onInitialize() {
+
+        TpaManager.registerEvents();
 
         CommandRegistrationCallback.EVENT.register(
             (dispatcher, registryAccess, environment) -> {
@@ -24,8 +27,21 @@ public class NexusTPA implements ModInitializer {
                                     () -> Text.literal(
                                         "§b§lNEXUS TPA §7v1.0.0\n" +
                                         "§aFabric 1.21.1\n" +
-                                        "§7TPA and Waypoint System"
-                                    ),
+                                        "§7TPA System"
+                                    ), false
+                                );
+                                return 1;
+                            })
+                        )
+                );
+
+                dispatcher.register(
+                    CommandManager.literal("tpa")
+                        .then(CommandManager.argument("player", EntityArgumentType.player())
+                            .executes(context -> {
+                                TpaManager.sendRequest(
+                                    context.getSource().getPlayerOrThrow(),
+                                    EntityArgumentType.getPlayer(context, "player"),
                                     false
                                 );
                                 return 1;
@@ -33,6 +49,43 @@ public class NexusTPA implements ModInitializer {
                         )
                 );
 
+                dispatcher.register(
+                    CommandManager.literal("tpahere")
+                        .then(CommandManager.argument("player", EntityArgumentType.player())
+                            .executes(context -> {
+                                TpaManager.sendRequest(
+                                    context.getSource().getPlayerOrThrow(),
+                                    EntityArgumentType.getPlayer(context, "player"),
+                                    true
+                                );
+                                return 1;
+                            })
+                        )
+                );
+
+                dispatcher.register(CommandManager.literal("tpaccept")
+                    .executes(context -> {
+                        TpaManager.accept(context.getSource().getPlayerOrThrow());
+                        return 1;
+                    }));
+
+                dispatcher.register(CommandManager.literal("tpdeny")
+                    .executes(context -> {
+                        TpaManager.deny(context.getSource().getPlayerOrThrow());
+                        return 1;
+                    }));
+
+                dispatcher.register(CommandManager.literal("tpcancel")
+                    .executes(context -> {
+                        TpaManager.cancel(context.getSource().getPlayerOrThrow());
+                        return 1;
+                    }));
+
+                dispatcher.register(CommandManager.literal("tpatoggle")
+                    .executes(context -> {
+                        TpaManager.toggle(context.getSource().getPlayerOrThrow());
+                        return 1;
+                    }));
             }
         );
 
