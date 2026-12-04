@@ -16,6 +16,8 @@ public class NexusTPA implements ModInitializer {
 
         TpaManager.registerEvents();
 
+WaypointManager.register();
+
         CommandRegistrationCallback.EVENT.register(
             (dispatcher, registryAccess, environment) -> {
 
