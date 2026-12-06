@@ -310,31 +310,36 @@ public class WaypointManager {
         player.sendMessage(Text.literal("§cPublic waypoint not found."));
     }
 
-    public static void deletePublic(
-            ServerPlayerEntity player, String name) {
+    
+public static void deletePublic(
+        ServerPlayerEntity player, String name) {
 
-        String waypointKey = publicKey(player.getUuid(), name);
-        Waypoint point = publicWaypoints.get(waypointKey);
+    String search = key(name);
+    String foundKey = null;
 
-        if (point == null) {
-            player.sendMessage(Text.literal("§cYour public waypoint was not found."));
-            return;
+    for (Map.Entry<String, Waypoint> entry : publicWaypoints.entrySet()) {
+        Waypoint point = entry.getValue();
+
+        if (key(point.name).equals(search)
+                && (point.owner.equals(player.getUuid())
+                || player.hasPermissionLevel(2))) {
+            foundKey = entry.getKey();
+            break;
         }
-
-        if (!point.owner.equals(player.getUuid())
-                && !player.hasPermissionLevel(2)) {
-            player.sendMessage(Text.literal(
-                    "§cYou can only delete your own public waypoints."
-            ));
-            return;
-        }
-
-        publicWaypoints.remove(waypointKey);
-        save(player.getServer());
-
-        player.sendMessage(Text.literal("§aPublic waypoint deleted."));
     }
 
+    if (foundKey == null) {
+        player.sendMessage(Text.literal(
+                "§cWaypoint not found or you cannot delete it."
+        ));
+        return;
+    }
+
+    publicWaypoints.remove(foundKey);
+    save(player.getServer());
+
+    player.sendMessage(Text.literal("§aPublic waypoint deleted."));
+}
     // TELEPORTATION
 
     private static void teleport(
