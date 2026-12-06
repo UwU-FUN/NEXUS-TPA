@@ -1,343 +1,658 @@
-
 package com.nexus.tpa;
 
-import com.google.gson.Gson;
-import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+
+import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.StringArgumentType;
+
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+
+import net.minecraft.command.argument.StringArgumentType;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.command.CommandManager;
+import net.minecraft.server.command.ServerCommandSource;
+import net.minecraft.server.network.ServerPlayerEntity;
+import net.minecraft.server.world.ServerWorld;
+import net.minecraft.text.Text;
+import net.minecraft.util.WorldSavePath;
+import net.minecraft.util.math.BlockPos;
+
+import net.minecraft.registry.RegistryKey;
+import net.minecraft.registry.RegistryKeys;
+import net.minecraft.util.Identifier;
+import net.minecraft.world.World;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
-import java.util.Locale;
 import java.util.Map;
-
-import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
-import net.minecraft.command.argument.EntityArgumentType;
-import net.minecraft.registry.RegistryKey;
-import net.minecraft.registry.RegistryKeys;
-import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.command.CommandManager;
-import net.minecraft.server.network.ServerPlayerEntity;
-import net.minecraft.server.world.ServerWorld;
-import net.minecraft.text.Text;
-import net.minecraft.util.Identifier;
-import net.minecraft.util.WorldSavePath;
-import net.minecraft.world.World;
+import java.util.UUID;
 
 public class WaypointManager {
 
-    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+    private static final int MAX_PERSONAL = 10;
+    private static final int MAX_PUBLIC = 5;
 
-    private static final Map<String, Waypoint> WAYPOINTS = new HashMap<>();
+    private static final Map<UUID, Map<String, Waypoint>> personal =
+            new HashMap<>();
+
+    private static final Map<String, Waypoint> publicWaypoints =
+            new HashMap<>();
 
     private static class Waypoint {
-        String owner;
+        UUID owner;
         String ownerName;
         String name;
-        String world;
-        double x, y, z;
-        float yaw, pitch;
-        boolean isPublic;
+        String dimension;
+        double x;
+        double y;
+        double z;
+        float yaw;
+        float pitch;
 
-        Waypoint(ServerPlayerEntity player, String name, boolean isPublic) {
-            this.owner = player.getUuidAsString();
+        Waypoint(ServerPlayerEntity player, String name) {
+            this.owner = player.getUuid();
             this.ownerName = player.getName().getString();
             this.name = name;
-            this.world = player.getWorld().getRegistryKey().getValue().toString();
+            this.dimension =
+                    player.getServerWorld().getRegistryKey().getValue().toString();
+
             this.x = player.getX();
             this.y = player.getY();
             this.z = player.getZ();
             this.yaw = player.getYaw();
             this.pitch = player.getPitch();
-            this.isPublic = isPublic;
+        }
+
+        Waypoint(JsonObject json) {
+            owner = UUID.fromString(json.get("owner").getAsString());
+            ownerName = json.get("ownerName").getAsString();
+            name = json.get("name").getAsString();
+            dimension = json.get("dimension").getAsString();
+            x = json.get("x").getAsDouble();
+            y = json.get("y").getAsDouble();
+            z = json.get("z").getAsDouble();
+            yaw = json.get("yaw").getAsFloat();
+            pitch = json.get("pitch").getAsFloat();
+        }
+
+        JsonObject toJson() {
+            JsonObject json = new JsonObject();
+
+            json.addProperty("owner", owner.toString());
+            json.addProperty("ownerName", ownerName);
+            json.addProperty("name", name);
+            json.addProperty("dimension", dimension);
+            json.addProperty("x", x);
+            json.addProperty("y", y);
+            json.addProperty("z", z);
+            json.addProperty("yaw", yaw);
+            json.addProperty("pitch", pitch);
+
+            return json;
         }
     }
 
-    private static String key(String owner, String name) {
-        return owner + ":" + name.toLowerCase(Locale.ROOT);
+    public static void registerLifecycleEvents() {
+        ServerLifecycleEvents.SERVER_STARTED.register(
+                WaypointManager::load
+        );
+
+        ServerLifecycleEvents.SERVER_STOPPING.register(
+                WaypointManager::save
+        );
     }
 
-    public static void register() {
-
-        ServerLifecycleEvents.SERVER_STARTED.register(WaypointManager::load);
-        ServerLifecycleEvents.SERVER_STOPPING.register(WaypointManager::save);
-
-        CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> {
-
-            dispatcher.register(CommandManager.literal("waypoint")
-
-                .then(CommandManager.literal("set")
-                    .then(CommandManager.argument("name", StringArgumentType.word())
-                        .then(CommandManager.literal("private")
-                            .executes(context -> {
-                                set(
-                                    context.getSource().getPlayerOrThrow(),
-                                    StringArgumentType.getString(context, "name"),
-                                    false
-                                );
-                                return 1;
-                            })
-                        )
-                        .then(CommandManager.literal("public")
-                            .executes(context -> {
-                                set(
-                                    context.getSource().getPlayerOrThrow(),
-                                    StringArgumentType.getString(context, "name"),
-                                    true
-                                );
-                                return 1;
-                            })
-                        )
-                    )
-                )
-
-                .then(CommandManager.literal("list")
-                    .executes(context -> {
-                        list(context.getSource().getPlayerOrThrow());
-                        return 1;
-                    })
-                )
-
-                .then(CommandManager.literal("tp")
-                    .then(CommandManager.argument("name", StringArgumentType.word())
-                        .executes(context -> {
-                            ServerPlayerEntity player =
-                                context.getSource().getPlayerOrThrow();
-
-                            teleport(
-                                player,
-                                player.getUuidAsString(),
-                                StringArgumentType.getString(context, "name")
-                            );
-                            return 1;
-                        })
-                    )
-                )
-
-                .then(CommandManager.literal("delete")
-                    .then(CommandManager.argument("name", StringArgumentType.word())
-                        .executes(context -> {
-                            ServerPlayerEntity player =
-                                context.getSource().getPlayerOrThrow();
-
-                            delete(
-                                player,
-                                StringArgumentType.getString(context, "name")
-                            );
-                            return 1;
-                        })
-                    )
-                )
-
-                .then(CommandManager.literal("tpplayer")
-                    .then(CommandManager.argument("player", EntityArgumentType.player())
-                        .then(CommandManager.argument("name", StringArgumentType.word())
-                            .executes(context -> {
-                                ServerPlayerEntity player =
-                                    context.getSource().getPlayerOrThrow();
-
-                                ServerPlayerEntity owner =
-                                    EntityArgumentType.getPlayer(context, "player");
-
-                                Waypoint waypoint = WAYPOINTS.get(
-                                    key(
-                                        owner.getUuidAsString(),
-                                        StringArgumentType.getString(context, "name")
-                                    )
-                                );
-
-                                if (waypoint == null || !waypoint.isPublic) {
-                                    player.sendMessage(Text.literal(
-                                        "§cThat player's public waypoint was not found."
-                                    ));
-                                    return 0;
-                                }
-
-                                teleport(
-                                    player,
-                                    owner.getUuidAsString(),
-                                    waypoint.name
-                                );
-                                return 1;
-                            })
-                        )
-                    )
-                )
-            );
-        });
+    private static String key(String name) {
+        return name.toLowerCase();
     }
 
-    private static void set(ServerPlayerEntity player, String name, boolean isPublic) {
-
-        if (name.length() > 32) {
+    private static boolean validName(ServerPlayerEntity player, String name) {
+        if (name.length() < 1 || name.length() > 24
+                || !name.matches("[a-zA-Z0-9_-]+")) {
             player.sendMessage(Text.literal(
-                "§cWaypoint name must be 32 characters or less."
+                    "§cName must be 1-24 characters: letters, numbers, _ or -."
+            ));
+            return false;
+        }
+        return true;
+    }
+
+    private static String publicKey(UUID owner, String name) {
+        return owner + ":" + key(name);
+    }
+
+    // PERSONAL WAYPOINTS
+
+    public static void setPersonal(ServerPlayerEntity player, String name) {
+        if (!validName(player, name)) return;
+
+        UUID id = player.getUuid();
+        Map<String, Waypoint> points =
+                personal.computeIfAbsent(id, ignored -> new HashMap<>());
+
+        String waypointKey = key(name);
+
+        if (!points.containsKey(waypointKey)
+                && points.size() >= MAX_PERSONAL) {
+            player.sendMessage(Text.literal(
+                    "§cYou have reached your limit of 10 personal waypoints."
             ));
             return;
         }
 
-        String key = key(player.getUuidAsString(), name);
-
-        WAYPOINTS.put(key, new Waypoint(player, name, isPublic));
+        points.put(waypointKey, new Waypoint(player, name));
         save(player.getServer());
 
         player.sendMessage(Text.literal(
-            "§aWaypoint '" + name + "' saved as "
-                + (isPublic ? "public." : "private.")
+                "§aPersonal waypoint §f" + name + " §asaved."
         ));
     }
 
-    private static void list(ServerPlayerEntity player) {
+    public static void listPersonal(ServerPlayerEntity player) {
+        Map<String, Waypoint> points =
+                personal.getOrDefault(player.getUuid(), new HashMap<>());
 
-        player.sendMessage(Text.literal("§b§lNEXUS WAYPOINTS"));
-
-        boolean found = false;
-        String owner = player.getUuidAsString();
-
-        for (Waypoint waypoint : WAYPOINTS.values()) {
-
-            if (waypoint.owner.equals(owner) || waypoint.isPublic) {
-
-                player.sendMessage(Text.literal(
-                    "§e" + waypoint.name
-                        + " §7- "
-                        + (waypoint.isPublic ? "§aPublic" : "§cPrivate")
-                        + " §7(owner: " + waypoint.ownerName + ")"
-                ));
-
-                found = true;
-            }
+        if (points.isEmpty()) {
+            player.sendMessage(Text.literal("§eYou have no personal waypoints."));
+            return;
         }
 
-        if (!found) {
-            player.sendMessage(Text.literal("§7No waypoints found."));
+        player.sendMessage(Text.literal("§b§lYour Personal Waypoints:"));
+
+        for (Waypoint point : points.values()) {
+            player.sendMessage(Text.literal(
+                    "§7- §f" + point.name
+                    + " §8(" + point.dimension + ")"
+            ));
         }
     }
 
-    private static void teleport(
-        ServerPlayerEntity player,
-        String owner,
-        String name
-    ) {
+    public static void teleportPersonal(
+            ServerPlayerEntity player, String name) {
 
-        Waypoint waypoint = WAYPOINTS.get(key(owner, name));
+        Waypoint point = personal
+                .getOrDefault(player.getUuid(), new HashMap<>())
+                .get(key(name));
 
-        if (waypoint == null ||
-            (!owner.equals(player.getUuidAsString()) && !waypoint.isPublic)) {
+        if (point == null) {
+            player.sendMessage(Text.literal("§cPersonal waypoint not found."));
+            return;
+        }
 
+        teleport(player, point);
+    }
+
+    public static void deletePersonal(
+            ServerPlayerEntity player, String name) {
+
+        Map<String, Waypoint> points = personal.get(player.getUuid());
+
+        if (points == null || points.remove(key(name)) == null) {
+            player.sendMessage(Text.literal("§cPersonal waypoint not found."));
+            return;
+        }
+
+        save(player.getServer());
+
+        player.sendMessage(Text.literal(
+                "§aPersonal waypoint deleted."
+        ));
+    }
+
+    public static void renamePersonal(
+            ServerPlayerEntity player, String oldName, String newName) {
+
+        if (!validName(player, newName)) return;
+
+        Map<String, Waypoint> points = personal.get(player.getUuid());
+
+        if (points == null || !points.containsKey(key(oldName))) {
+            player.sendMessage(Text.literal("§cWaypoint not found."));
+            return;
+        }
+
+        if (!key(oldName).equals(key(newName))
+                && points.containsKey(key(newName))) {
+            player.sendMessage(Text.literal("§cThat waypoint name already exists."));
+            return;
+        }
+
+        Waypoint point = points.remove(key(oldName));
+        point.name = newName;
+        points.put(key(newName), point);
+
+        save(player.getServer());
+
+        player.sendMessage(Text.literal(
+                "§aWaypoint renamed to §f" + newName
+        ));
+    }
+
+    public static void infoPersonal(
+            ServerPlayerEntity player, String name) {
+
+        Waypoint point = personal
+                .getOrDefault(player.getUuid(), new HashMap<>())
+                .get(key(name));
+
+        if (point == null) {
+            player.sendMessage(Text.literal("§cWaypoint not found."));
+            return;
+        }
+
+        showInfo(player, point);
+    }
+
+    // PUBLIC WAYPOINTS
+
+    public static void setPublic(ServerPlayerEntity player, String name) {
+        if (!validName(player, name)) return;
+
+        String waypointKey = publicKey(player.getUuid(), name);
+
+        long ownedCount = publicWaypoints.values().stream()
+                .filter(point -> point.owner.equals(player.getUuid()))
+                .count();
+
+        if (!publicWaypoints.containsKey(waypointKey)
+                && ownedCount >= MAX_PUBLIC) {
             player.sendMessage(Text.literal(
-                "§cWaypoint not found or private."
+                    "§cYou have reached your limit of 5 public waypoints."
             ));
             return;
         }
 
-        Identifier dimension = Identifier.tryParse(waypoint.world);
+        publicWaypoints.put(
+                waypointKey,
+                new Waypoint(player, name)
+        );
 
-        if (dimension == null) {
+        save(player.getServer());
+
+        player.sendMessage(Text.literal(
+                "§aPublic waypoint §f" + name + " §asaved."
+        ));
+    }
+
+    public static void listPublic(ServerPlayerEntity player) {
+        if (publicWaypoints.isEmpty()) {
+            player.sendMessage(Text.literal("§eNo public waypoints exist."));
+            return;
+        }
+
+        player.sendMessage(Text.literal("§b§lPublic Waypoints:"));
+
+        for (Waypoint point : publicWaypoints.values()) {
+            player.sendMessage(Text.literal(
+                    "§7- §f" + point.name
+                    + " §8by §e" + point.ownerName
+                    + " §8(" + point.dimension + ")"
+            ));
+        }
+    }
+
+    public static void teleportPublic(
+            ServerPlayerEntity player, String name) {
+
+        String search = key(name);
+
+        for (Waypoint point : publicWaypoints.values()) {
+            if (key(point.name).equals(search)) {
+                teleport(player, point);
+                return;
+            }
+        }
+
+        player.sendMessage(Text.literal("§cPublic waypoint not found."));
+    }
+
+    public static void deletePublic(
+            ServerPlayerEntity player, String name) {
+
+        String waypointKey = publicKey(player.getUuid(), name);
+        Waypoint point = publicWaypoints.get(waypointKey);
+
+        if (point == null) {
+            player.sendMessage(Text.literal("§cYour public waypoint was not found."));
+            return;
+        }
+
+        if (!point.owner.equals(player.getUuid())
+                && !player.hasPermissionLevel(2)) {
+            player.sendMessage(Text.literal(
+                    "§cYou can only delete your own public waypoints."
+            ));
+            return;
+        }
+
+        publicWaypoints.remove(waypointKey);
+        save(player.getServer());
+
+        player.sendMessage(Text.literal("§aPublic waypoint deleted."));
+    }
+
+    // TELEPORTATION
+
+    private static void teleport(
+            ServerPlayerEntity player, Waypoint point) {
+
+        Identifier identifier = Identifier.tryParse(point.dimension);
+
+        if (identifier == null) {
             player.sendMessage(Text.literal("§cInvalid waypoint dimension."));
             return;
         }
 
         RegistryKey<World> worldKey =
-            RegistryKey.of(RegistryKeys.WORLD, dimension);
+                RegistryKey.of(RegistryKeys.WORLD, identifier);
 
-        MinecraftServer server = player.getServer();
-        ServerWorld world = server.getWorld(worldKey);
+        ServerWorld world = player.getServer().getWorld(worldKey);
 
         if (world == null) {
             player.sendMessage(Text.literal(
-                "§cWaypoint world is unavailable."
+                    "§cThat waypoint's dimension is unavailable."
+            ));
+            return;
+        }
+
+        BlockPos saved = BlockPos.ofFloored(
+                point.x, point.y, point.z
+        );
+
+        BlockPos safe = findSafePosition(world, saved);
+
+        if (safe == null) {
+            player.sendMessage(Text.literal(
+                    "§cNo safe teleport position found near this waypoint."
             ));
             return;
         }
 
         player.teleport(
-            world,
-            waypoint.x,
-            waypoint.y,
-            waypoint.z,
-            waypoint.yaw,
-            waypoint.pitch
+                world,
+                safe.getX() + 0.5,
+                safe.getY(),
+                safe.getZ() + 0.5,
+                point.yaw,
+                point.pitch
         );
 
         player.sendMessage(Text.literal(
-            "§aTeleported to waypoint: " + waypoint.name
+                "§aTeleported to waypoint §f" + point.name + "§a."
         ));
     }
 
-    private static void delete(ServerPlayerEntity player, String name) {
+    private static BlockPos findSafePosition(
+            ServerWorld world, BlockPos center) {
 
-        String key = key(player.getUuidAsString(), name);
+        for (int dy = 0; dy <= 3; dy++) {
+            for (int radius = 0; radius <= 2; radius++) {
+                for (int dx = -radius; dx <= radius; dx++) {
+                    for (int dz = -radius; dz <= radius; dz++) {
 
-        if (WAYPOINTS.remove(key) == null) {
-            player.sendMessage(Text.literal(
-                "§cYou don't own that waypoint."
-            ));
-            return;
+                        BlockPos feet = center.add(dx, dy, dz);
+                        BlockPos head = feet.up();
+                        BlockPos floor = feet.down();
+
+                        boolean clear =
+                                world.getBlockState(feet).isAir()
+                                && world.getBlockState(head).isAir()
+                                && world.getFluidState(feet).isEmpty()
+                                && world.getFluidState(head).isEmpty();
+
+                        boolean solidFloor =
+                                !world.getBlockState(floor).isAir()
+                                && world.getFluidState(floor).isEmpty();
+
+                        if (clear && solidFloor) {
+                            return feet;
+                        }
+                    }
+                }
+            }
         }
 
-        save(player.getServer());
+        return null;
+    }
+
+    private static void showInfo(
+            ServerPlayerEntity player, Waypoint point) {
 
         player.sendMessage(Text.literal(
-            "§aWaypoint deleted: " + name
+                "§b§lWaypoint: §f" + point.name
+                + "\n§7Owner: §f" + point.ownerName
+                + "\n§7Dimension: §f" + point.dimension
+                + "\n§7X: §f" + String.format("%.1f", point.x)
+                + " §7Y: §f" + String.format("%.1f", point.y)
+                + " §7Z: §f" + String.format("%.1f", point.z)
         ));
     }
 
-    private static Path getFile(MinecraftServer server) {
+    // SAVE AND LOAD
+
+    private static Path dataFile(MinecraftServer server) {
         return server.getSavePath(WorldSavePath.ROOT)
-            .resolve("nexus_waypoints.json");
+                .resolve("nexus_waypoints.json");
     }
 
-    private static void save(MinecraftServer server) {
-
+    public static void save(MinecraftServer server) {
         if (server == null) return;
 
+        JsonObject root = new JsonObject();
+        JsonArray personalArray = new JsonArray();
+        JsonArray publicArray = new JsonArray();
+
+        for (Map<String, Waypoint> points : personal.values()) {
+            for (Waypoint point : points.values()) {
+                personalArray.add(point.toJson());
+            }
+        }
+
+        for (Waypoint point : publicWaypoints.values()) {
+            publicArray.add(point.toJson());
+        }
+
+        root.add("personal", personalArray);
+        root.add("public", publicArray);
+
+        Path file = dataFile(server);
+
         try {
-            Files.writeString(
-                getFile(server),
-                GSON.toJson(WAYPOINTS.values())
-            );
-        } catch (IOException e) {
-            System.err.println(
-                "[NEXUS] Could not save waypoints: " + e.getMessage()
-            );
+            Files.createDirectories(file.getParent());
+            Files.writeString(file, root.toString());
+        } catch (IOException exception) {
+            System.err.println("[NEXUS TPA] Could not save waypoints: "
+                    + exception.getMessage());
         }
     }
 
     private static void load(MinecraftServer server) {
+        personal.clear();
+        publicWaypoints.clear();
 
-        WAYPOINTS.clear();
-
-        Path file = getFile(server);
+        Path file = dataFile(server);
 
         if (!Files.exists(file)) return;
 
         try {
-            Waypoint[] saved = GSON.fromJson(
-                JsonParser.parseString(Files.readString(file)),
-                Waypoint[].class
-            );
+            JsonObject root =
+                    JsonParser.parseString(Files.readString(file))
+                            .getAsJsonObject();
 
-            if (saved != null) {
-                for (Waypoint waypoint : saved) {
-                    WAYPOINTS.put(
-                        key(waypoint.owner, waypoint.name),
-                        waypoint
+            JsonArray personalArray = root.getAsJsonArray("personal");
+            JsonArray publicArray = root.getAsJsonArray("public");
+
+            if (personalArray != null) {
+                for (JsonElement element : personalArray) {
+                    Waypoint point = new Waypoint(element.getAsJsonObject());
+
+                    personal.computeIfAbsent(
+                            point.owner, ignored -> new HashMap<>()
+                    ).put(key(point.name), point);
+                }
+            }
+
+            if (publicArray != null) {
+                for (JsonElement element : publicArray) {
+                    Waypoint point = new Waypoint(element.getAsJsonObject());
+
+                    publicWaypoints.put(
+                            publicKey(point.owner, point.name), point
                     );
                 }
             }
 
-            System.out.println(
-                "[NEXUS] Loaded " + WAYPOINTS.size() + " waypoints."
-            );
-
-        } catch (Exception e) {
-            System.err.println(
-                "[NEXUS] Could not load waypoints: " + e.getMessage()
-            );
+            System.out.println("[NEXUS TPA] Waypoints loaded.");
+        } catch (Exception exception) {
+            System.err.println("[NEXUS TPA] Could not load waypoints: "
+                    + exception.getMessage());
         }
+    }
+
+    // COMMAND REGISTRATION
+
+    public static void registerCommands(
+            CommandDispatcher<ServerCommandSource> dispatcher) {
+
+        dispatcher.register(
+                CommandManager.literal("waypoint")
+
+                .then(CommandManager.literal("personal")
+
+                    .then(CommandManager.literal("set")
+                        .then(CommandManager.argument(
+                                "name", StringArgumentType.word())
+                            .executes(context -> {
+                                setPersonal(
+                                        context.getSource().getPlayerOrThrow(),
+                                        StringArgumentType.getString(context, "name")
+                                );
+                                return 1;
+                            })
+                        )
+                    )
+
+                    .then(CommandManager.literal("list")
+                        .executes(context -> {
+                            listPersonal(
+                                    context.getSource().getPlayerOrThrow()
+                            );
+                            return 1;
+                        })
+                    )
+
+                    .then(CommandManager.literal("tp")
+                        .then(CommandManager.argument(
+                                "name", StringArgumentType.word())
+                            .executes(context -> {
+                                teleportPersonal(
+                                        context.getSource().getPlayerOrThrow(),
+                                        StringArgumentType.getString(context, "name")
+                                );
+                                return 1;
+                            })
+                        )
+                    )
+
+                    .then(CommandManager.literal("delete")
+                        .then(CommandManager.argument(
+                                "name", StringArgumentType.word())
+                            .executes(context -> {
+                                deletePersonal(
+                                        context.getSource().getPlayerOrThrow(),
+                                        StringArgumentType.getString(context, "name")
+                                );
+                                return 1;
+                            })
+                        )
+                    )
+
+                    .then(CommandManager.literal("rename")
+                        .then(CommandManager.argument(
+                                "old", StringArgumentType.word())
+                            .then(CommandManager.argument(
+                                    "new", StringArgumentType.word())
+                                .executes(context -> {
+                                    renamePersonal(
+                                            context.getSource().getPlayerOrThrow(),
+                                            StringArgumentType.getString(context, "old"),
+                                            StringArgumentType.getString(context, "new")
+                                    );
+                                    return 1;
+                                })
+                            )
+                        )
+                    )
+
+                    .then(CommandManager.literal("info")
+                        .then(CommandManager.argument(
+                                "name", StringArgumentType.word())
+                            .executes(context -> {
+                                infoPersonal(
+                                        context.getSource().getPlayerOrThrow(),
+                                        StringArgumentType.getString(context, "name")
+                                );
+                                return 1;
+                            })
+                        )
+                    )
+                )
+
+                .then(CommandManager.literal("public")
+
+                    .then(CommandManager.literal("set")
+                        .then(CommandManager.argument(
+                                "name", StringArgumentType.word())
+                            .executes(context -> {
+                                setPublic(
+                                        context.getSource().getPlayerOrThrow(),
+                                        StringArgumentType.getString(context, "name")
+                                );
+                                return 1;
+                            })
+                        )
+                    )
+
+                    .then(CommandManager.literal("list")
+                        .executes(context -> {
+                            listPublic(
+                                    context.getSource().getPlayerOrThrow()
+                            );
+                            return 1;
+                        })
+                    )
+
+                    .then(CommandManager.literal("tp")
+                        .then(CommandManager.argument(
+                                "name", StringArgumentType.word())
+                            .executes(context -> {
+                                teleportPublic(
+                                        context.getSource().getPlayerOrThrow(),
+                                        StringArgumentType.getString(context, "name")
+                                );
+                                return 1;
+                            })
+                        )
+                    )
+
+                    .then(CommandManager.literal("delete")
+                        .then(CommandManager.argument(
+                                "name", StringArgumentType.word())
+                            .executes(context -> {
+                                deletePublic(
+                                        context.getSource().getPlayerOrThrow(),
+                                        StringArgumentType.getString(context, "name")
+                                );
+                                return 1;
+                            })
+                        )
+                    )
+                )
+        );
     }
 }
