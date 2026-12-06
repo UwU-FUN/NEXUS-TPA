@@ -96,33 +96,38 @@ public class WaypointManager {
         }
     }
 
-    public static void registerLifecycleEvents() {
-        ServerLifecycleEvents.SERVER_STARTED.register(
-                WaypointManager::load
-        );
+    public static void setPublic(ServerPlayerEntity player, String name) {
+    if (!validName(player, name)) return;
 
-        ServerLifecycleEvents.SERVER_STOPPING.register(
-                WaypointManager::save
-        );
+    String waypointKey = key(name);
+
+    Waypoint existing = publicWaypoints.get(waypointKey);
+
+    if (existing != null && !existing.owner.equals(player.getUuid())) {
+        player.sendMessage(Text.literal(
+                "§cThat public waypoint name is already taken."
+        ));
+        return;
     }
 
-    private static String key(String name) {
-        return name.toLowerCase();
+    long ownedCount = publicWaypoints.values().stream()
+            .filter(point -> point.owner.equals(player.getUuid()))
+            .count();
+
+    if (existing == null && ownedCount >= MAX_PUBLIC) {
+        player.sendMessage(Text.literal(
+                "§cYou have reached your limit of 5 public waypoints."
+        ));
+        return;
     }
 
-    private static boolean validName(ServerPlayerEntity player, String name) {
-        if (name.length() < 1 || name.length() > 24
-                || !name.matches("[a-zA-Z0-9_-]+")) {
-            player.sendMessage(Text.literal(
-                    "§cName must be 1-24 characters: letters, numbers, _ or -."
-            ));
-            return false;
-        }
-        return true;
-    }
+    publicWaypoints.put(waypointKey, new Waypoint(player, name));
 
-    private static String publicKey(UUID owner, String name) {
-    return key(name);
+    save(player.getServer());
+
+    player.sendMessage(Text.literal(
+            "§aPublic waypoint §f" + name + " §asaved."
+    ));
     }
 
     // PERSONAL WAYPOINTS
