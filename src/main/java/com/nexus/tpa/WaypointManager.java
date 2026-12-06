@@ -128,35 +128,30 @@ public class WaypointManager {
     // PERSONAL WAYPOINTS
 
     public static void setPersonal(ServerPlayerEntity player, String name) {
-        if (!validName(player, name)) return;
+    if (!validName(player, name)) return;
 
-        UUID id = player.getUuid();
-        Map<String, Waypoint> points =
-                personal.computeIfAbsent(id, ignored -> new HashMap<>());
+    UUID id = player.getUuid();
 
-        Waypoint existing = publicWaypoints.get(waypointKey);
+    Map<String, Waypoint> points =
+            personal.computeIfAbsent(id, ignored -> new HashMap<>());
 
-if (existing != null && !existing.owner.equals(player.getUuid())) {
-    player.sendMessage(Text.literal(
-            "§cThat public waypoint name is already taken."
-    ));
-    return;
-}
+    String waypointKey = key(name);
 
-        if (!points.containsKey(waypointKey)
-                && points.size() >= MAX_PERSONAL) {
-            player.sendMessage(Text.literal(
-                    "§cYou have reached your limit of 10 personal waypoints."
-            ));
-            return;
-        }
-
-        points.put(waypointKey, new Waypoint(player, name));
-        save(player.getServer());
-
+    if (!points.containsKey(waypointKey)
+            && points.size() >= MAX_PERSONAL) {
         player.sendMessage(Text.literal(
-                "§aPersonal waypoint §f" + name + " §asaved."
+                "§cYou have reached your limit of 10 personal waypoints."
         ));
+        return;
+    }
+
+    points.put(waypointKey, new Waypoint(player, name));
+
+    save(player.getServer());
+
+    player.sendMessage(Text.literal(
+            "§aPersonal waypoint §f" + name + " §asaved."
+    ));
     }
 
     public static void listPersonal(ServerPlayerEntity player) {
