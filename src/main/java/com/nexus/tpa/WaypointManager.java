@@ -122,7 +122,7 @@ public class WaypointManager {
     }
 
     private static String publicKey(UUID owner, String name) {
-        return owner + ":" + key(name);
+    return key(name);
     }
 
     // PERSONAL WAYPOINTS
@@ -134,7 +134,14 @@ public class WaypointManager {
         Map<String, Waypoint> points =
                 personal.computeIfAbsent(id, ignored -> new HashMap<>());
 
-        String waypointKey = key(name);
+        Waypoint existing = publicWaypoints.get(waypointKey);
+
+if (existing != null && !existing.owner.equals(player.getUuid())) {
+    player.sendMessage(Text.literal(
+            "§cThat public waypoint name is already taken."
+    ));
+    return;
+}
 
         if (!points.containsKey(waypointKey)
                 && points.size() >= MAX_PERSONAL) {
